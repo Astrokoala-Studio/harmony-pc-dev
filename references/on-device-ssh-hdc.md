@@ -1,19 +1,19 @@
-# 路线 B：在鸿蒙 PC 上 SSH 到本机，再用 HDC 操作自己
+# Route B: Debug a HarmonyOS PC from the Same PC
 
-## 区分三层
+## Separate the three endpoints
 
-1. **SSH 入口**：应用/agent → 同一台 PC 上的 HiShell 或其他已授权的开发终端。SSH 用本机 loopback 和该终端实际配置的端口、公钥及主机指纹；不将监听器公开到局域网。应用沙盒里的命令有时会回退到本地执行，用 `pwd`、`id`、`command -v hdc` 和工具回执确认真的在开发终端。返回 `Permission denied` 不等于编译架构错误，先分清执行域。
-2. **HDC 服务**：开发终端中的 HDC 客户端与服务通信。用 `-s 127.0.0.1:<HDC服务端口>` 固定所用服务。优先用已有配置；需隔离时选空闲的 loopback 端口，并贯穿所有命令。
-3. **无线调试目标**：HDC 服务 → 同一物理 PC 的调试端。CruxBot 实测是在设备上开启无线调试，再由本机服务 `tconn` 到 `127.0.0.1:<当前无线调试端口>`。端口从开发者选项读取，不是 SSH 或 HDC 服务端口。只有设备确实允许 loopback 且目标身份一致时才用该地址；不通时先检查开发者开关、授权和实际监听地址，必要时用设置显示的设备地址或转路线 A。不得提权、绕过授权或修改安全配置来凑通。
+1. **SSH entry point:** the app or agent connects to HiShell or another authorized development terminal on the same PC. Use the configured loopback port, user, SSH key, and verified host fingerprint. Do not expose the listener to the LAN. A tool may fall back to the application sandbox: check its receipt and use `pwd`, `id`, and `command -v hdc` to verify where it ran. A sandbox `Permission denied` alone does not prove a binary is incompatible.
+2. **HDC server:** the HDC client inside that terminal uses `-s 127.0.0.1:<hdc-server-port>` to select a local server. Reuse a configured server or choose an unused loopback port for an isolated one. Keep `-s` consistent across commands.
+3. **Wireless debugging target:** the HDC server connects to the **same physical PC**. CruxBot used `127.0.0.1:<current-wireless-debug-port>` with wireless debugging enabled. Read the current port from Developer options; it is not the SSH or HDC server port. Use loopback only if the device permits it and the target identity is verified. If it fails, check normal authorization and the device's displayed endpoint, or use Route A. Do not bypass security controls.
 
-## 开通与只读验证
+## Establish and verify the connection
 
-- 如果 agent 已在可执行 HDC 的开发终端内，跳过 SSH。否则，先确认同机 SSH 服务已按本机开发工具方式启动，只面向 loopback。用已验证的主机公钥指纹；首配时从可信本机界面核对，公钥加到服务实际配置的 `AuthorizedKeysFile`，不要复制私钥或关闭主机校验。以下任选正确的起点，不要在外部机器把 SSH hostname 改成外部机器自己的 loopback。
-- 在应用/agent 的本机执行侧：`ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@127.0.0.1"`。能登录但找不到 HDC 时，在终端内检查非交互 `PATH`，必要时设置已安装 SDK 的绝对路径。没有已授权入口时，经设置正常开通或转路线 A，不盲扫端口。
-- 在开发终端里用下面的命令。 `HDC_SERVER_PORT` 和 `WIFI_DEBUG_PORT` 是本轮已核对、**不同角色**的端口。历史测试使用的 SDK 支持 `start`；若当前 SDK 不同，先看 `hdc -h`。新的本机 HDC 身份也可能弹授权，需要用户在设备上正常允许。
+- Skip SSH if already inside an authorized terminal that can run HDC. Otherwise use a loopback-only SSH listener. For first-time setup, verify the host fingerprint from a trusted local source and add only the client **public** key to the configured `AuthorizedKeysFile`. Do not copy private keys or disable host-key checks.
+- From the app or agent's on-device execution context: `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$SSH_PORT" "$SSH_USER@127.0.0.1"`. Running that command on an external Mac points to the Mac instead. If the SSH session lacks HDC in its non-interactive `PATH`, use the verified SDK executable in that terminal. If there is no authorized SSH entry, use normal setup or switch to Route A; do not scan for ports.
+- In the terminal, set the current port for each role before running these read-only device checks. The tested SDK supported `start`; consult `hdc -h` if the installed version differs. A new local HDC identity can still require approval on the device.
 
 ```sh
-HDC="$(command -v hdc)"             # 或替换成此终端验证过的 SDK 路径
+HDC="$(command -v hdc)"             # Or use the verified SDK executable.
 HDC_SERVER="127.0.0.1:${HDC_SERVER_PORT:?set HDC service port}"
 SELF_TARGET="127.0.0.1:${WIFI_DEBUG_PORT:?set current device debug port}"
 "$HDC" -s "$HDC_SERVER" start
@@ -23,10 +23,10 @@ SELF_TARGET="127.0.0.1:${WIFI_DEBUG_PORT:?set current device debug port}"
 "$HDC" -s "$HDC_SERVER" -t "$SELF_TARGET" shell bm dump -n "$BUNDLE"
 ```
 
-如果要看界面/日志、启动指定 Ability 或覆盖安装，始终保留 `-s "$HDC_SERVER" -t "$SELF_TARGET"`，再按[公共验收手册](verify-deployment.md)执行。HAP 输入路径必须对 **SSH 后的开发终端**可读；应用沙盒、HiShell 与 HDC 目标 shell 的路径不一定相同。共享 HOME/文档提供器可能允许建目录却不能写文件，用批准的开发终端私有暂存目录实际做一次文件写入检查；传包后对比 SHA-256。
+For screenshots, logs, launch, or an in-place install, keep both `-s "$HDC_SERVER"` and `-t "$SELF_TARGET"` and follow [Deployment verification](verify-deployment.md). The input HAP must be readable in the **SSH development terminal**. App sandbox paths, HiShell paths, and device shell paths are not interchangeable. A document-provider HOME may let you create a directory but not write a file in it. Test a real write in an authorized terminal-private staging directory, and verify the transferred HAP's SHA-256.
 
-## 应用要更新自己时
+## When the app replaces itself
 
-普通诊断或另一个应用的安装不需要后台接力。只有被更新的 app 同时持有 agent 或 SSH 请求，停止 app 会中断当前会话，才应先把已验签、校验哈希的 HAP 放进开发终端可读的临时位置。使用该项目已有的安装器，或让独立于 app 的开发终端任务持有安装过程和日志；不能只在 app 的命令里先停自己再赌后续命令执行。等待新的本地安装回执，回读安装版本，再拉起并验证新进程及原数据/配对。手工重启只能证明重启结果，不足以证明无人值守更新。只清理本次生成的临时包、日志或转发，不动用户已有配置。
+Ordinary inspection or updating a different app does not need a background handoff. If the app being replaced owns the agent or its SSH request, stage and verify the signed HAP **before** stopping the app. Use the project's existing updater, or a development-terminal job that survives the app and SSH channel and keeps its own log. Read the install receipt and installed version, relaunch, and then verify the new process and preserved data/pairing. A manual restart does not prove unattended updates work. Clean up only the files and forwards created for the task.
 
-实测边界：CruxBot 使用过本机 HiShell SSH、独立 loopback HDC 服务、无线调试自连、签名 HAP 暂存和覆盖更新。能否在其他型号/系统版本复用，要重新做当前设备的只读连接检查。参考：[华为 HDC](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/hdc/)。
+The CruxBot path was verified with HiShell, a dedicated loopback HDC server, wireless self-connection, and a signed in-place update. Recheck the read-only connection on other models or OS versions rather than assuming the same setup. See [Huawei HDC](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/hdc/).
